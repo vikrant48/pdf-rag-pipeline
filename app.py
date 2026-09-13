@@ -8,6 +8,7 @@ from pipeline import RAGPipeline, RAGConfig
 from db import initialize_database, db_list_docs, db_get_doc_by_id
 from s3 import upload_pdf_to_s3
 from ingest import calculate_sha256
+import asyncio
 
 # Configure logging at level INFO
 logging.basicConfig(
@@ -49,31 +50,24 @@ async def read_dashboard():
 @app.on_event("startup")
 async def startup_event():
     """Initializes schema and runs auto-ingestion for new data folder PDFs."""
+    key = os.getenv("GROQ_API_KEY", "")
+    masked_key = (key[:8] + "..." + key[-4:]) if len(key) > 12 else ("SET" if key else "NOT SET")
+    logger.info(f"PDF RAG Service starting... GROQ_API_KEY: {masked_key} | LLM_MODEL: {config.llm_model} | DISABLE_RERANKER: {os.getenv('DISABLE_RERANKER')}")
+
     # 1. Initialize schema
     try:
         initialize_database()
     except Exception as e:
         logger.error(f"Failed to initialize database: {e}")
         
-    # 2. Scan and ingest new data PDFs
-    disable_startup = os.getenv("DISABLE_STARTUP_INGESTION", str(os.getenv("RENDER") == "true")).lower() == "true"
-    if disable_startup:
-        logger.info("Startup PDF auto-ingestion skipped automatically (Render environment or DISABLE_STARTUP_INGESTION=true active).")
-        return
-
+    # 2. Scan and ingest existing data folder PDFs
     pdf_dir = "data"
     os.makedirs(pdf_dir, exist_ok=True)
     pdfs = [os.path.join(pdf_dir, f) for f in os.listdir(pdf_dir) if f.endswith(".pdf")]
     if pdfs:
         try:
-            # Check already indexed list from DB to prevent re-embedding on startup
-            indexed_filenames = {d["filename"] for d in db_list_docs()}
-            to_ingest = [p for p in pdfs if os.path.basename(p) not in indexed_filenames]
-            if to_ingest:
-                logger.info(f"Auto-ingesting new startup files: {to_ingest}")
-                pipeline.ingest(to_ingest)
-            else:
-                logger.info("All startup PDF files are already loaded and indexed.")
+            logger.info(f"Auto-ingesting PDF files found in data directory: {pdfs}")
+            pipeline.ingest(pdfs)
         except Exception as e:
             logger.error(f"Failed to auto-ingest PDFs during startup: {e}")
     else:
@@ -159,15 +153,22 @@ async def ingest_document(file: UploadFile = File(...), session_id: str = Form("
 async def query_pipeline(payload: QueryPayload):
     """Query the RAG pipeline generating a consolidated answer response."""
     if pipeline.chain is None:
-        raise HTTPException(
-            status_code=400, 
-            detail="Pipeline is not initialized. Please call /ingest first."
-        )
+        pdf_dir = "data"
+        pdfs = [os.path.join(pdf_dir, f) for f in os.listdir(pdf_dir) if f.endswith(".pdf")] if os.path.exists(pdf_dir) else []
+        if pdfs:
+            logger.info(f"Pipeline uninitialized during query. Auto-ingesting {pdfs}...")
+            await asyncio.to_thread(pipeline.ingest, pdfs)
+        else:
+            raise HTTPException(
+                status_code=400, 
+                detail="Pipeline is not initialized. Please upload a PDF first via /ingest."
+            )
     try:
         if payload.selection is not None:
             pipeline.select_documents(payload.selection, payload.session_id)
             
-        answer = pipeline.query(
+        answer = await asyncio.to_thread(
+            pipeline.query,
             question=payload.question, 
             metadata_filter=payload.metadata_filter,
             session_id=payload.session_id
@@ -177,8 +178,49 @@ async def query_pipeline(payload: QueryPayload):
             "session_id": payload.session_id,
             "answer": answer
         }
+    except asyncio.TimeoutError:
+        logger.error("Query execution timed out after 25 seconds.")
+        return {
+            "question": payload.question,
+            "session_id": payload.session_id,
+            "answer": "Request timed out waiting for LLM provider. Please check your GROQ_API_KEY in Render Dashboard and try again."
+        }
     except Exception as e:
-        logger.error(f"Error during query: {e}")
+        logger.error(f"Error during query execution: {e}")
+        return {
+            "question": payload.question,
+            "session_id": payload.session_id,
+            "answer": f"Error generating response: {str(e)}"
+        }
+
+@app.post("/clear_data")
+async def clear_data():
+    """Clears all old uploaded files, database records, Chroma collections, and in-memory chains."""
+    import shutil
+    try:
+        from db import db_clear_all
+        db_clear_all()
+        
+        uploads_dir = os.path.join("data", "uploads")
+        if os.path.exists(uploads_dir):
+            shutil.rmtree(uploads_dir, ignore_errors=True)
+            os.makedirs(uploads_dir, exist_ok=True)
+            
+        chroma_dir = os.getenv("CHROMA_PERSIST_DIR", "./chroma_db")
+        if os.path.exists(chroma_dir):
+            shutil.rmtree(chroma_dir, ignore_errors=True)
+            os.makedirs(chroma_dir, exist_ok=True)
+            
+        pipeline.chain = None
+        pipeline.selected_doc_ids = {}
+        
+        from retrieve import clear_retrieval_cache
+        clear_retrieval_cache()
+        
+        logger.info("Successfully cleared all data on server.")
+        return {"status": "success", "message": "All database records, uploaded files, and vector stores have been cleared."}
+    except Exception as e:
+        logger.error(f"Failed to clear data: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/query_stream")

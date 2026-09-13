@@ -25,7 +25,7 @@ class RAGConfig:
     rrf_k: int = int(os.getenv("RRF_K", "60"))
     rerank_top_n: int = int(os.getenv("RERANK_TOP_N", "5"))
     embedding_model: str = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en")
-    llm_model: str = os.getenv("LLM_MODEL", "llama-3.1-8b-instant")
+    llm_model: str = os.getenv("LLM_MODEL", "llama-3.70b-versatile")
 
 import json
 import time
@@ -91,8 +91,8 @@ class RAGPipeline:
         raw_docs = ingest_pdfs(pdf_paths)
         if not raw_docs:
             # We still initialize the chain using existing database chunks if registry shows documents
-            registry = self.load_registry()
-            if registry:
+            docs = self.list_documents(session_id)
+            if docs:
                 logger.info("Raw docs empty, but existing registry found. Initializing indexes from DB.")
             raise ValueError("No pages were loaded. Ingestion phase aborted.")
 

@@ -60,8 +60,8 @@ def build_indexes(chunks: List[Document]) -> IndexBundle:
     logger.info(f"Initializing dense HuggingFaceEmbeddings with model: {embedding_model}")
     embeddings = HuggingFaceEmbeddings(
         model_name=embedding_model,
-        # Use CPU by default to keep verification lightweight and generic
-        model_kwargs={"device": "cpu"}
+        model_kwargs={"device": "cpu"},
+        encode_kwargs={"normalize_embeddings": True}
     )
     
     # Check if this collection already exists and is populated in Chroma database
@@ -115,6 +115,9 @@ def build_indexes(chunks: List[Document]) -> IndexBundle:
         for chunk in chunks
     ]
     bm25 = BM25Okapi(tokenized_corpus)
+
+    import gc
+    gc.collect()
 
     logger.info("Hybrid indexing completed successfully.")
     return IndexBundle(

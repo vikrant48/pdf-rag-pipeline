@@ -681,6 +681,9 @@
 
             <div class="btn-container">
                 <button class="btn btn-secondary" onclick="goToStep(1)">Back</button>
+                <button class="btn"
+                    style="background: linear-gradient(135deg, #ef4444, #dc2626); box-shadow: 0 4px 15px rgba(239, 68, 68, 0.3);"
+                    onclick="clearAllServerData()">Clear All Data</button>
                 <button class="btn" id="confirm-selection-btn" onclick="confirmSelections()">Continue to Chat</button>
             </div>
         </div>
@@ -843,7 +846,7 @@
             const uploadStatus = document.getElementById("upload-status");
             const loadingTxt = document.getElementById("loading-txt");
             uploadStatus.style.display = "flex";
-            loadingTxt.textContent = `Ingesting and uploading '${file.filename}'...`;
+            loadingTxt.textContent = `Ingesting and uploading '${file.name}'...`;
 
             const formData = new FormData();
             formData.append("file", file);
@@ -867,14 +870,35 @@
                         goToStep(2);
                     }, 1200);
                 } else {
-                    const errDetail = await response.text();
-                    alert(`Fail: ${errDetail || "Failure indexing document."}`);
+                    const rawText = await response.text();
+                    let errMsg = rawText || "Failure indexing document.";
+                    try {
+                        const errJson = JSON.parse(rawText);
+                        if (errJson.detail) errMsg = errJson.detail;
+                    } catch (error) {
+
+                    }
+                    alert(`Fail: ${errMsg}`);
                     uploadStatus.style.display = "none";
                 }
             } catch (err) {
                 console.error("Network error uploading", err);
                 alert("Server connection failed during ingestion.");
                 uploadStatus.style.display = "none";
+            }
+        }
+
+        async function clearAllServerData() {
+            if (!confirm("Are you sure you want to delete all indexed PDFs, uploaded files, and chat logs from Render?")) return;
+            try {
+                const response = await fetch("/clear_data", { method: "POST" });
+                const result = await response.json();
+                alert(result.message || "All data cleared successfully!");
+                selectedDocIds = [];
+                indexedDocs = [];
+                goToStep(1);
+            } catch (e) {
+                alert("Failed to clear server data: " + e.message);
             }
         }
 
@@ -980,22 +1004,28 @@
                     })
                 });
 
-                if (!response.ok) {
-                    throw new Error("HTTP error on block query retrieval.");
+                const rawText = await response.text();
+                let result;
+                try {   
+                    result = JSON.parse(rawText);
+                } catch (parseErr) {
+                   result = { answer: `server Error (${response.status}): ${rawText || "No response Body"}` };
                 }
-
-                const result = await response.json();
 
                 // Remove typing loader bubble
                 loaderBubble.remove();
 
-                // Append complete response block
-                appendMessage("assistant", result.answer || "No response received.");
+                if(!response.ok) {
+                    const msg = result.detail || result.answer || `HTTP Error ${response.status}`;
+                    appendMessage("assistant", `Error: ${msg}`);
+                } else {
+                    appendMessage("assistant", result.answer || "No response received.");
+                }
 
             } catch (err) {
                 console.error("Query block error: ", err);
                 loaderBubble.remove();
-                appendMessage("assistant", "Error: Failed to fetch query response from the server.");
+                appendMessage("assistant", `Network error during query: ${err.message}`);
             } finally {
                 input.disabled = false;
                 document.getElementById("send-query-btn").disabled = false;

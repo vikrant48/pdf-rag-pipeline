@@ -66,7 +66,7 @@ def rerank_results(
     try:
         model = get_reranker_model(model_name)
     except Exception as e:
-        logger.error(f"Cannot perform reranking without a loaded CrossEncoder: {e}. Skipping rerank phase.")
+        logger.warning(f"Could not load CrossEncoder model: {e}. Skipping rerank phase.")
         # Fallback gracefully by assigning 0.0 scores to all docs (keeping them in original retrieval order)
         return [(0.0, doc) for doc in docs][:top_n]
     

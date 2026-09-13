@@ -254,3 +254,26 @@ def db_get_chat_history(session_id: str) -> List[Tuple[str, str]]:
     cursor.close()
     conn.close()
     return history
+
+
+def db_clear_all():
+    """Clears all metadata records and chat logs from the database."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    is_pg = is_postgres_conn(conn)
+    
+    try:
+        if is_pg:
+            cursor.execute("TRUNCATE TABLE uploaded_pdfs, chat_history_logs;")
+        else:
+            cursor.execute("DELETE FROM uploaded_pdfs;")
+            cursor.execute("DELETE FROM chat_history_logs;")
+        conn.commit()
+        logger.info("Cleared all database tables successfully.")
+    except Exception as e:
+        logger.error(f"Error clearing database tables: {e}")
+        conn.rollback()
+    finally:
+        cursor.close()
+        conn.close()
+

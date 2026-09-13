@@ -9,8 +9,8 @@ $TAG = "v1.0.0"
 $FULL_IMAGE_NAME = "${DOCKER_USERNAME}/${IMAGE_NAME}:${TAG}"
 
 # Build the Docker image directly with the target tag
-Write-Host "Building Docker image: $FULL_IMAGE_NAME..." -ForegroundColor Green
-docker build -t $FULL_IMAGE_NAME .
+Write-Host "Building Docker image (linux/amd64): $FULL_IMAGE_NAME..." -ForegroundColor Green
+docker build --platform linux/amd64 -t $FULL_IMAGE_NAME .
 
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Docker build failed!" -ForegroundColor Red

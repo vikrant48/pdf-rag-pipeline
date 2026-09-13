@@ -10,6 +10,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import RunnablePassthrough, RunnableLambda
 from langchain_groq import ChatGroq
+from langchain_core.language_models.fake import FakeListLLM
 
 from index import IndexBundle
 from retrieve import hybrid_search
@@ -75,7 +76,7 @@ class RAGChain:
         self.index_bundle = index_bundle
         
         # Load hyperparameters from environment or default parameters
-        self.model_name = model_name or os.getenv("LLM_MODEL", "llama-3.1-8b-instant")
+        self.model_name = model_name or os.getenv("LLM_MODEL", "llama-3.3-70b-versatile")
         temp_env = os.getenv("LLM_TEMPERATURE", "0.2")
         self.temperature = temperature if temperature is not None else float(temp_env)
         
@@ -91,18 +92,33 @@ class RAGChain:
         groq_api_key = os.getenv("GROQ_API_KEY")
         if not groq_api_key or "your_groq_api_key" in groq_api_key:
             logger.warning("GROQ_API_KEY is not defined or is placeholder. Using FakeListLLM for verification.")
-            from langchain_core.language_models.fake import FakeListLLM
             self.llm = FakeListLLM(responses=[
                 "This is a fake response about photosynthesis. Green plants use sunlight.",
                 "This is a second fake response about photosynthesis."
             ])
         else:
-            logger.info(f"Initializing RetryingChatGroq: {self.model_name} (temp={self.temperature})...")
-            self.llm = RetryingChatGroq(
+            fallback_models_env = os.getenv("FALLBACK_LLM_MODELS", "llama-3.1-8b-instant,groq/compound,openai/gpt-oss-20b")
+            fallback_model_names = [m.strip() for m in fallback_models_env.split(",") if m.strip()]
+            fallback_model_names = [m for m in fallback_model_names if m != self.model_name]
+            
+            logger.info(f"Initializing RetryingChatGroq: primary={self.model_name}, fallbacks={fallback_model_names} (temp={self.temperature})...")
+            primary_llm = RetryingChatGroq(
                 model=self.model_name, 
                 temperature=self.temperature,
                 groq_api_key=groq_api_key
             )
+            if fallback_model_names:
+                fallbacks = [
+                    RetryingChatGroq(
+                        model=m,
+                        temperature=self.temperature,
+                        groq_api_key=groq_api_key
+                    )
+                    for m in fallback_model_names
+                ]
+                self.llm = primary_llm.with_fallbacks(fallbacks)
+            else:
+                self.llm = primary_llm
 
         # Build prompt template
         self.prompt = ChatPromptTemplate.from_template(

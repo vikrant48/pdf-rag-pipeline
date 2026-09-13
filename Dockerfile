@@ -4,7 +4,19 @@ FROM python:3.11-slim
 # Set environment variables
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    HF_HUB_DISABLE_SYMLINKS_WARNING=1
+    HF_HUB_DISABLE_SYMLINKS_WARNING=1 \
+    HF_HUB_DISABLE_XET=1 \
+    HF_HOME=/app/.cache/huggingface \
+    TORCH_HOME=/app/.cache/torch \
+    DISABLE_RERANKER=false \
+    LLM_MODEL=llama-3.3-70b-versatile \
+    FALLBACK_LLM_MODELS=llama-3.1-8b-instant,groq/compound,openai/gpt-oss-20b \
+    OMP_NUM_THREADS=1 \
+    MKL_NUM_THREADS=1 \
+    OPENBLAS_NUM_THREADS=1 \
+    VECLIB_MAXIMUM_THREADS=1 \
+    NUMEXPR_NUM_THREADS=1 \
+    TORCH_NUM_THREADS=1
 
 # Install curl for health checks & system dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -22,11 +34,14 @@ WORKDIR /app
 # Copy requirements file first to utilize Docker layer caching
 COPY requirements.txt .
 
+#upgrade pip & setuptools
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel
+
 # Install CPU-only PyTorch first to optimize size and memory footprint
-RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu --trusted-host download.pytorch.org --trusted-host pypi.org --trusted-host files.pythonhosted.org
 
 # Install the rest of the Python dependencies
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt --trusted-host pypi.org --trusted-host files.pythonhosted.org
 
 # Run Python script during build stage to pre-download model weights into container cache
 COPY download_models.py .

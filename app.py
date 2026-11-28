@@ -548,4 +548,9 @@ def clear_data(payload: ClearPayload):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    if os.getenv("SPACE_ID"):
+        # Hugging Face Spaces (Gradio SDK) run `python app.py` and route traffic to port 7860
+        host, port = "0.0.0.0", 7860
+    else:
+        host, port = os.getenv("HOST", "127.0.0.1"), int(os.getenv("PORT", "8000"))
+    uvicorn.run(app, host=host, port=port)

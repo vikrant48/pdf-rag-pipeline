@@ -1,0 +1,5 @@
+# Installed before requirements.txt on Hugging Face Spaces.
+# Pulls the CPU-only PyTorch build (~200 MB) instead of the default CUDA
+# build (several GB), since the free Spaces hardware has no GPU.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch

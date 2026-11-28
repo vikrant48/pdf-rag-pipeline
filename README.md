@@ -2,8 +2,10 @@
 title: PDF RAG Pipeline
 colorFrom: blue
 colorTo: gray
-sdk: docker
-app_port: 8000
+sdk: gradio
+sdk_version: 6.32.0
+python_version: "3.12"
+app_file: app.py
 pinned: false
 license: mit
 short_description: Ask questions about your PDFs and watch the RAG pipeline run
@@ -128,8 +130,8 @@ Uploads, the database and vectors are kept in the `rag_data` Docker volume, so t
 
 **Pre-built image instead:** run `deploy.sh` (or `deploy.ps1`) to push the image to Docker Hub, then set `APP_IMAGE=<user>/pdf-rag-service-backend:<tag>` in the server's `.env` and run `docker compose -f docker-compose.prod.yml pull app && docker compose -f docker-compose.prod.yml up -d --no-build`.
 
-**Free hosting on Hugging Face Spaces:** the free CPU tier has 16 GB RAM, which is enough for this app. The block at the top of this README configures the Space (Docker SDK, port 8000).
-1. On huggingface.co, create a Space with **SDK: Docker**, the **Blank** template and **CPU basic (free)** hardware.
+**Free hosting on Hugging Face Spaces:** the free CPU tier has 16 GB RAM, which is enough for this app. The block at the top of this README configures the Space. It uses the free **Gradio** SDK only as a Python runtime: the Space installs `pre-requirements.txt` (CPU-only PyTorch) and `requirements.txt`, then runs `python app.py`, which serves this app on port 7860.
+1. On huggingface.co, create a Space with **SDK: Gradio**, the **Blank** template and **CPU basic (free)** hardware.
 2. In the Space's **Settings → Variables and secrets**, add `GROQ_API_KEY` as a secret.
 3. Push this repository to the Space, using a Hugging Face access token with *write* permission as the password:
    ```bash

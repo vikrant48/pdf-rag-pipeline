@@ -1,3 +1,14 @@
+---
+title: PDF RAG Pipeline
+colorFrom: blue
+colorTo: gray
+sdk: docker
+app_port: 8000
+pinned: false
+license: mit
+short_description: Ask questions about your PDFs and watch the RAG pipeline run
+---
+
 # PDF RAG Pipeline
 
 Upload PDFs, watch each step of a retrieval-augmented generation (RAG) pipeline run on them, and ask questions answered from their content, with the exact passages each answer used.
@@ -117,7 +128,18 @@ Uploads, the database and vectors are kept in the `rag_data` Docker volume, so t
 
 **Pre-built image instead:** run `deploy.sh` (or `deploy.ps1`) to push the image to Docker Hub, then set `APP_IMAGE=<user>/pdf-rag-service-backend:<tag>` in the server's `.env` and run `docker compose -f docker-compose.prod.yml pull app && docker compose -f docker-compose.prod.yml up -d --no-build`.
 
-**Hosting platforms (Render, Railway, Fly.io and similar):** deploy the `Dockerfile` with at least 2 GB RAM and set the variables from `.env.example`. The platform sets `PORT` and terminates HTTPS. Attach a persistent disk at `/app/data`. Without one, set `SUPABASE_DB_URL` and the `SUPABASE_S3_*` variables so documents can be re-indexed from S3 after each restart.
+**Free hosting on Hugging Face Spaces:** the free CPU tier has 16 GB RAM, which is enough for this app. The block at the top of this README configures the Space (Docker SDK, port 8000).
+1. On huggingface.co, create a Space with **SDK: Docker**, the **Blank** template and **CPU basic (free)** hardware.
+2. In the Space's **Settings → Variables and secrets**, add `GROQ_API_KEY` as a secret.
+3. Push this repository to the Space, using a Hugging Face access token with *write* permission as the password:
+   ```bash
+   git remote add space https://huggingface.co/spaces/<hf-username>/<space-name>
+   git push space main
+   ```
+   Hugging Face builds the Docker image and serves it at `https://<hf-username>-<space-name>.hf.space`.
+4. The Space's disk is wiped whenever it restarts or wakes from sleep (after about 48 hours without visitors). To keep uploaded documents, create a free [Supabase](https://supabase.com) project and add `SUPABASE_DB_URL` and the `SUPABASE_S3_*` values as secrets. Documents are then re-indexed from Supabase Storage after each restart.
+
+**Other hosting platforms (Render, Railway, Fly.io and similar):** deploy the `Dockerfile` with at least 2 GB RAM and set the variables from `.env.example`. The platform sets `PORT` and terminates HTTPS. Attach a persistent disk at `/app/data`. Without one, set `SUPABASE_DB_URL` and the `SUPABASE_S3_*` variables so documents can be re-indexed from S3 after each restart.
 
 ## Running it publicly (no authentication)
 

@@ -32,9 +32,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     && rm -rf /var/lib/apt/lists/*
 
-# Create app user and group (non-root)
-RUN groupadd -g 1001 appgroup && \
-    useradd -u 1001 -g appgroup -m -s /bin/bash appuser
+# Create app user and group (non-root). UID 1000 is required by Hugging Face
+# Spaces, which run containers as user 1000; it works the same everywhere else.
+RUN groupadd -g 1000 appgroup && \
+    useradd -u 1000 -g appgroup -m -s /bin/bash appuser
 
 # Set working directory
 WORKDIR /app

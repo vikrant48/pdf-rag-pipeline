@@ -6,7 +6,7 @@ import shutil
 import hashlib
 import logging
 import asyncio
-from typing import List, Union, Optional
+from typing import List, Optional
 
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
 from fastapi.responses import StreamingResponse, HTMLResponse
@@ -57,12 +57,8 @@ ALLOW_GLOBAL_CLEAR = os.getenv("ALLOW_GLOBAL_CLEAR", "false").lower() == "true"
 class QueryPayload(BaseModel):
     question: str
     session_id: str
+    # Optional {"doc_id": [...]} to narrow the search; other keys are ignored
     metadata_filter: Optional[dict] = None
-    selection: Optional[Union[str, int, List[int]]] = None
-
-class SelectionPayload(BaseModel):
-    selection: Union[str, int, List[int]]
-    session_id: str
 
 class ClearPayload(BaseModel):
     session_id: Optional[str] = None
@@ -91,7 +87,7 @@ async def read_dashboard():
 
 @app.get("/health")
 async def health():
-    """Liveness check for Docker/Render (no database access)."""
+    """Lightweight liveness check for uptime monitors (no database access)."""
     return {"status": "ok", "index_ready": pipeline.chain is not None}
 
 @app.on_event("startup")
@@ -192,27 +188,6 @@ def get_documents(session_id: str):
     except Exception as e:
         logger.error(f"Error listing documents: {e}")
         raise HTTPException(status_code=500, detail="Could not load documents.")
-
-@app.post("/select")
-def select_documents(payload: SelectionPayload):
-    """Set the document subset scope (1-based indexes into this session's uploads)."""
-    require_session(payload.session_id)
-    try:
-        pipeline.select_documents(payload.selection, payload.session_id)
-        # selected_doc_ids is keyed by session; None means "all documents"
-        selected_ids = pipeline.selected_doc_ids.get(payload.session_id) or []
-        selected_docs = []
-        if selected_ids:
-            all_docs = pipeline.list_documents(payload.session_id)
-            selected_docs = [d for d in all_docs if d["doc_id"] in selected_ids]
-        return {
-            "status": "success",
-            "selected_doc_ids": selected_ids,
-            "selected_documents": selected_docs
-        }
-    except Exception as e:
-        logger.error(f"Error setting doc selections: {e}")
-        raise HTTPException(status_code=500, detail="Could not update the selection.")
 
 # ---------------------------------------------------------------------------
 # Upload & ingestion
@@ -412,9 +387,6 @@ async def _prepare_query(request: Request, payload: QueryPayload) -> List[str]:
     scope = await asyncio.to_thread(_resolve_scope, payload.session_id, payload.metadata_filter)
     if not scope:
         raise HTTPException(status_code=400, detail="No documents to search. Upload a PDF first.")
-
-    if payload.selection is not None:
-        await asyncio.to_thread(pipeline.select_documents, payload.selection, payload.session_id)
     return scope
 
 @app.post("/query")

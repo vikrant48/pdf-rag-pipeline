@@ -187,55 +187,6 @@ class RAGChain:
         from db import db_save_chat
         db_save_chat(session_id, question, response)
 
-    @property
-    def chat_history(self) -> List[Tuple[str, str]]:
-        """Legacy property mapping to 'default' session history. Reads/writes from DB."""
-        return self.get_session_history("default")
-
-    @chat_history.setter
-    def chat_history(self, val):
-        # Allow clearing 'default' for legacy compatibility
-        if not val:
-            from db import get_connection, is_postgres_conn
-            try:
-                conn = get_connection()
-                cursor = conn.cursor()
-                is_pg = is_postgres_conn(conn)
-                if is_pg:
-                    cursor.execute("DELETE FROM chat_history_logs WHERE session_id = %s;", ("default",))
-                else:
-                    cursor.execute("DELETE FROM chat_history_logs WHERE session_id = ?;", ("default",))
-                conn.commit()
-                cursor.close()
-                conn.close()
-            except Exception as e:
-                logger.error(f"Failed to clear default session history: {e}")
-
-    def query(self, question: str, metadata_filter: dict = None, session_id: str = "default") -> str:
-        """
-        Queries the RAG chain on a question. Computes multi-turn chat history context,
-        updates the persistent session history, and returns the response.
-        """
-        logger.info(f"Received query: '{question}' for session: '{session_id}' with filter: {metadata_filter}")
-        
-        # 1. Format recent chat history (bounded by turn and token limits)
-        chat_history_str = self._format_chat_history(session_id)
-
-        # 2. Prepare inputs for LCEL chain
-        inputs = {
-            "question": question,
-            "chat_history_str": chat_history_str,
-            "metadata_filter": metadata_filter
-        }
-
-        # 3. Execute
-        response = self.chain.invoke(inputs)
-
-        # 4. Append dialogue session context to chat memory
-        self._append_session_dialogue(session_id, question, response)
-
-        return response
-
     def _run_query(self, question: str, metadata_filter: dict = None, session_id: str = "default"):
         """
         Runs each pipeline step explicitly so its output can be measured.

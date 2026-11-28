@@ -1,0 +1,4 @@
+# Extra dependencies for evaluate.py (RAGAS scoring). Install on top of requirements.txt:
+#   uv pip install --python .venv -r requirements-eval.txt
+ragas>=0.1.9
+datasets>=2.19.0

@@ -16,9 +16,9 @@ _encoder_unavailable = False
 
 def _get_encoder():
     """
-    Loads the tiktoken encoding once. tiktoken downloads it on first use (the
-    Docker build pre-downloads it); if that fails, token counts fall back to an
-    estimate instead of retrying the download on every call.
+    Loads the tiktoken encoding once. tiktoken downloads it on first use; if
+    that fails, token counts fall back to an estimate instead of retrying the
+    download on every call.
     """
     global _encoder, _encoder_unavailable
     if _encoder is None and not _encoder_unavailable:

@@ -277,19 +277,11 @@ class RAGPipeline:
             except Exception as e:
                 logger.error(f"Failed to recover documents for session '{sess}': {e}")
 
-    def query(self, question: str, metadata_filter: dict = None, session_id: str = "default") -> str:
-        """Queries the underlying generation chain."""
-        if self.chain is None:
-            raise ValueError("Pipeline has not ingested any documents. Call ingest() first.")
-        selected = self.selected_doc_ids.get(session_id or "default")
-        if selected:
-            if metadata_filter is None:
-                metadata_filter = {}
-            metadata_filter["doc_id"] = selected
-        return self.chain.query(question, metadata_filter=metadata_filter, session_id=session_id)
-
     def query_stream(self, question: str, metadata_filter: dict = None, session_id: str = "default"):
-        """Queries the underlying generation chain yielding chunks in real time."""
+        """
+        Queries the underlying generation chain yielding chunks in real time.
+        A selection made with select_documents() (used by run_pipeline.py) narrows the search.
+        """
         if self.chain is None:
             raise ValueError("Pipeline has not ingested any documents. Call ingest() first.")
         selected = self.selected_doc_ids.get(session_id or "default")
@@ -303,9 +295,4 @@ class RAGPipeline:
         """Answers a question, returning {answer, trace, sources} for the UI."""
         if self.chain is None:
             raise ValueError("Pipeline has not ingested any documents. Call ingest() first.")
-        selected = self.selected_doc_ids.get(session_id or "default")
-        if selected:
-            if metadata_filter is None:
-                metadata_filter = {}
-            metadata_filter["doc_id"] = selected
         return self.chain.query_with_trace(question, metadata_filter=metadata_filter, session_id=session_id)

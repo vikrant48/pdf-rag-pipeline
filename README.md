@@ -89,59 +89,23 @@ Open http://localhost:8000. The first upload downloads the embedding and reranke
 
 Without a `SUPABASE_*` configuration, everything is stored locally: SQLite in `data/db.sqlite`, uploads in `data/uploads/`, vectors in `chroma_db/`.
 
-## Run with Docker
+## Deploy for free on Hugging Face Spaces
 
-```bash
-docker compose up --build
-```
+The app peaks at about 900 MB of RAM (models plus indexing a 40-page PDF), more than the 512 MB of most free hosts. Hugging Face's free **CPU basic** Space has 16 GB.
 
-The image pre-downloads the models and runs as a non-root user. Data, including the Chroma vectors, lives in the `rag_data` volume. If you're behind a corporate proxy that intercepts TLS, build with `--build-arg ALLOW_INSECURE_DOWNLOADS=true` (or set `ALLOW_INSECURE_DOWNLOADS=true` for compose). It's off by default.
+The block at the top of this README configures the Space. It uses the free **Gradio** SDK only as a Python runtime: the Space installs `pre-requirements.txt` (CPU-only PyTorch) and `requirements.txt`, then runs `python app.py`, which serves this app on port 7860.
 
-## Deploy to a server
-
-**Memory:** the app peaks at about 900 MB (models plus indexing a 40-page PDF), so a 512 MB instance will run out of memory. Use a Linux server with at least **2 GB RAM**.
-
-`docker-compose.prod.yml` runs the app behind [Caddy](https://caddyserver.com/), which gets an HTTPS certificate automatically.
-
-1. On a fresh Linux server (Ubuntu or Debian), install Docker:
-   ```bash
-   curl -fsSL https://get.docker.com | sh
-   ```
-2. Open ports 80 and 443 in the server's firewall. To use a domain, point its DNS `A` record at the server's IP.
-3. Get the code and configure it:
-   ```bash
-   git clone <your-repo-url> pdf-rag-pipeline && cd pdf-rag-pipeline
-   cp .env.example .env
-   nano .env        # set GROQ_API_KEY, and DOMAIN=rag.example.com (or keep :80 to use the IP)
-   ```
-4. Build and start. The first build takes about 10 minutes, because it downloads PyTorch and the models:
-   ```bash
-   docker compose -f docker-compose.prod.yml up -d --build
-   docker compose -f docker-compose.prod.yml logs -f app     # Ctrl+C to stop following
-   ```
-5. Open `https://rag.example.com`, or `http://<server-ip>` if you kept `DOMAIN=:80`.
-
-**Update to a new version:**
-```bash
-git pull && docker compose -f docker-compose.prod.yml up -d --build
-```
-
-Uploads, the database and vectors are kept in the `rag_data` Docker volume, so they survive restarts and updates. To add shared demo PDFs, copy them into the volume's `/app/data` folder, for example with `docker compose -f docker-compose.prod.yml cp guide.pdf app:/app/data/`, then restart the app.
-
-**Pre-built image instead:** run `deploy.sh` (or `deploy.ps1`) to push the image to Docker Hub, then set `APP_IMAGE=<user>/pdf-rag-service-backend:<tag>` in the server's `.env` and run `docker compose -f docker-compose.prod.yml pull app && docker compose -f docker-compose.prod.yml up -d --no-build`.
-
-**Free hosting on Hugging Face Spaces:** the free CPU tier has 16 GB RAM, which is enough for this app. The block at the top of this README configures the Space. It uses the free **Gradio** SDK only as a Python runtime: the Space installs `pre-requirements.txt` (CPU-only PyTorch) and `requirements.txt`, then runs `python app.py`, which serves this app on port 7860.
 1. On huggingface.co, create a Space with **SDK: Gradio**, the **Blank** template and **CPU basic (free)** hardware.
 2. In the Space's **Settings → Variables and secrets**, add `GROQ_API_KEY` as a secret.
-3. Push this repository to the Space, using a Hugging Face access token with *write* permission as the password:
+3. Create an access token with **Write** permission at huggingface.co/settings/tokens. Git asks for it as the password when you push.
+4. Push a snapshot of the current files. Hugging Face rejects binary files anywhere in git history, so this sends one commit without the history:
    ```bash
    git remote add space https://huggingface.co/spaces/<hf-username>/<space-name>
-   git push space main
+   snap=$(git commit-tree "HEAD^{tree}" -m "Deploy")          # PowerShell: $snap = git commit-tree "HEAD^{tree}" -m "Deploy"
+   git push --force space "$snap:refs/heads/main"             # PowerShell: git push --force space "${snap}:refs/heads/main"
    ```
-   Hugging Face builds the Docker image and serves it at `https://<hf-username>-<space-name>.hf.space`.
-4. The Space's disk is wiped whenever it restarts or wakes from sleep (after about 48 hours without visitors). To keep uploaded documents, create a free [Supabase](https://supabase.com) project and add `SUPABASE_DB_URL` and the `SUPABASE_S3_*` values as secrets. Documents are then re-indexed from Supabase Storage after each restart.
-
-**Other hosting platforms (Render, Railway, Fly.io and similar):** deploy the `Dockerfile` with at least 2 GB RAM and set the variables from `.env.example`. The platform sets `PORT` and terminates HTTPS. Attach a persistent disk at `/app/data`. Without one, set `SUPABASE_DB_URL` and the `SUPABASE_S3_*` variables so documents can be re-indexed from S3 after each restart.
+   The Space builds in about 10 minutes (see its **Logs** tab) and is served at `https://<hf-username>-<space-name>.hf.space`. Run the last two commands again to redeploy after new commits.
+5. The Space's disk is wiped whenever it restarts or wakes from sleep (after about 48 hours without visitors). To keep uploaded documents, create a free [Supabase](https://supabase.com) project and add `SUPABASE_DB_URL` and the `SUPABASE_S3_*` values as secrets. Documents are then re-indexed from Supabase Storage after each restart.
 
 ## Running it publicly (no authentication)
 
@@ -151,7 +115,7 @@ There are no accounts. This is how visitors are kept apart and the server is pro
 - **Shared documents.** PDFs you put directly in `data/` are indexed at startup and visible to every visitor, marked "shared with everyone". Use this for demo content.
 - **Clear my data.** Deletes only the caller's uploads and chat history. Vectors are deleted only when no other session still uses the same file. Wiping every session requires `ALLOW_GLOBAL_CLEAR=true` on the server, which you should keep off in public deployments.
 - **Limits.** Per IP: 20 questions per minute and 10 uploads per hour. Per upload: 25 MB and 300 pages. Per session: 20 documents. Questions: 2000 characters. All of these can be changed (see `.env.example`); the server returns `429` with a `Retry-After` header when a rate limit is hit.
-- **Client IP.** Behind a proxy such as Render or nginx, the IP is read from `X-Forwarded-For`. If the app is exposed directly, set `TRUST_PROXY_HEADERS=false`.
+- **Client IP.** Behind a proxy (Hugging Face Spaces, nginx and so on), the IP is read from `X-Forwarded-For`. If the app is exposed directly, set `TRUST_PROXY_HEADERS=false`.
 
 Limitations to know about:
 
@@ -182,7 +146,11 @@ Everything is configured with environment variables; see [`.env.example`](.env.e
 
 ## Evaluation
 
-`evaluate.py` scores the pipeline with RAGAS (faithfulness, answer relevancy, context precision and recall) using your own question/answer pairs. It runs each question in a fresh session, and uses `EVAL_LLM_MODEL` as the judge.
+`evaluate.py` scores the pipeline with RAGAS (faithfulness, answer relevancy, context precision and recall) using your own question/answer pairs. It runs each question in a fresh session, and uses `EVAL_LLM_MODEL` as the judge. Install its extra dependencies first:
+
+```bash
+uv pip install --python .venv -r requirements-eval.txt
+```
 
 ## License
 

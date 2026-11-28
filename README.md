@@ -1,16 +1,3 @@
----
-title: PDF RAG Pipeline
-colorFrom: blue
-colorTo: gray
-sdk: gradio
-sdk_version: 6.32.0
-python_version: "3.12"
-app_file: space_app.py
-pinned: false
-license: mit
-short_description: Ask questions about your PDFs and watch the RAG pipeline run
----
-
 # PDF RAG Pipeline
 
 Upload PDFs, watch each step of a retrieval-augmented generation (RAG) pipeline run on them, and ask questions answered from their content, with the exact passages each answer used.

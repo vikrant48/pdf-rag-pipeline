@@ -53,7 +53,9 @@ _start_backend()
 with gr.Blocks(title="PDF RAG Pipeline") as demo:
     gr.Markdown("[Open the PDF RAG Pipeline](rag/)")
 
-demo.launch(prevent_thread_lock=True)
+# ssr_mode=False: Spaces enable Gradio's Node.js server-side rendering by default,
+# which would serve "/" itself and bypass the routes added below.
+demo.launch(prevent_thread_lock=True, ssr_mode=False)
 
 # Put the RAG app and the redirect ahead of Gradio's own routes
 demo.app.router.routes[0:0] = [

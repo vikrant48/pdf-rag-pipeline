@@ -37,6 +37,7 @@ def _start_backend():
     Mounted sub-apps don't receive startup events, so do app.py's startup work
     here: create the database tables, then restore the index in the background.
     """
+    rag.log_startup_banner()
     try:
         rag.initialize_database()
     except Exception as e:

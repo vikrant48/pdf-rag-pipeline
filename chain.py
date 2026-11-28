@@ -51,7 +51,9 @@ class RAGChain:
         self.max_tokens = max_tokens if max_tokens is not None else int(os.getenv("MAX_TOKENS", "2000"))
 
         # Build the LLM instance
-        groq_api_key = os.getenv("GROQ_API_KEY")
+        # Strip stray spaces/newlines from pasted keys: they make the HTTP
+        # Authorization header invalid, which surfaces as "Connection error."
+        groq_api_key = (os.getenv("GROQ_API_KEY") or "").strip()
         if not groq_api_key or "your_groq_api_key" in groq_api_key:
             logger.warning("GROQ_API_KEY is not defined or is placeholder. Using FakeListLLM for verification.")
             self.llm = FakeListLLM(responses=[

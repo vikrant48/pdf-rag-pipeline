@@ -76,7 +76,7 @@ def evaluate_rag(
     dataset = Dataset.from_dict(eval_dict)
 
     # 3. Check for API key and setup evaluator backend
-    groq_api_key = os.getenv("GROQ_API_KEY")
+    groq_api_key = (os.getenv("GROQ_API_KEY") or "").strip()
     if not groq_api_key or "your_groq_api_key" in groq_api_key:
         logger.warning("GROQ_API_KEY is not defined or is placeholder. Returning mock evaluation scores.")
         # Return expected RAGAS keys with mock float values

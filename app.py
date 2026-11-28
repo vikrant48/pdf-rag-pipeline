@@ -90,14 +90,33 @@ async def health():
     """Lightweight liveness check for uptime monitors (no database access)."""
     return {"status": "ok", "index_ready": pipeline.chain is not None}
 
+def groq_key_status() -> str:
+    """Describes GROQ_API_KEY for logs without revealing it."""
+    raw = os.getenv("GROQ_API_KEY") or ""
+    if not raw.strip():
+        return "NOT SET (answers will come from a fake test model)"
+    if raw != raw.strip():
+        return "SET (had leading/trailing whitespace; stripped)"
+    return "SET"
+
+def log_startup_banner():
+    logger.info(
+        f"PDF RAG Service starting... GROQ_API_KEY: {groq_key_status()} | "
+        f"LLM_MODEL: {config.llm_model} | DISABLE_RERANKER: {os.getenv('DISABLE_RERANKER')}"
+    )
+
+def _error_chain(e: BaseException) -> str:
+    """Exception type names along the cause chain (no messages, so no secrets)."""
+    names, current = [], e
+    while current is not None and len(names) < 5:
+        names.append(type(current).__name__)
+        current = current.__cause__ or current.__context__
+    return " <- ".join(names)
+
 @app.on_event("startup")
 async def startup_event():
     """Initializes schema and runs auto-ingestion for new data folder PDFs."""
-    key = os.getenv("GROQ_API_KEY", "")
-    logger.info(
-        f"PDF RAG Service starting... GROQ_API_KEY: {'SET' if key else 'NOT SET'} | "
-        f"LLM_MODEL: {config.llm_model} | DISABLE_RERANKER: {os.getenv('DISABLE_RERANKER')}"
-    )
+    log_startup_banner()
 
     # 1. Initialize schema
     try:
@@ -329,7 +348,7 @@ async def ingest_document_stream(request: Request, file: UploadFile = File(...),
 async def pipeline_info():
     """Pipeline settings and public limits, used by the UI to label each stage."""
     from rerank import DISABLE_RERANKER
-    key = os.getenv("GROQ_API_KEY", "")
+    key = (os.getenv("GROQ_API_KEY") or "").strip()
     fallbacks = [m.strip() for m in os.getenv(
         "FALLBACK_LLM_MODELS", "llama-3.1-8b-instant,groq/compound,openai/gpt-oss-20b"
     ).split(",") if m.strip() and m.strip() != config.llm_model]
@@ -423,7 +442,7 @@ async def query_pipeline(request: Request, payload: QueryPayload):
             "error": message
         }
     except Exception as e:
-        logger.error(f"Error during query execution: {e}")
+        logger.error(f"Error during query execution: {e} [{_error_chain(e)}]")
         return {
             "question": payload.question,
             "session_id": payload.session_id,

@@ -1,5 +1,4 @@
-# Installed before requirements.txt on Hugging Face Spaces.
-# Pulls the CPU-only PyTorch build (~200 MB) instead of the default CUDA
-# build (several GB), since the free Spaces hardware has no GPU.
---extra-index-url https://download.pytorch.org/whl/cpu
-torch
+# Installed before requirements.txt on Hugging Face Spaces only.
+# `spaces` provides the @spaces.GPU decorator that ZeroGPU hardware requires
+# (see space_app.py). PyTorch comes from the default index, the build ZeroGPU supports.
+spaces

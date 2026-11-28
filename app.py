@@ -519,10 +519,6 @@ def clear_data(payload: ClearPayload):
         raise HTTPException(status_code=500, detail="Failed to clear data.")
 
 if __name__ == "__main__":
+    # Local run: `python app.py`. Hugging Face Spaces use space_app.py instead.
     import uvicorn
-    if os.getenv("SPACE_ID"):
-        # Hugging Face Spaces (Gradio SDK) run `python app.py` and route traffic to port 7860
-        host, port = "0.0.0.0", 7860
-    else:
-        host, port = os.getenv("HOST", "127.0.0.1"), int(os.getenv("PORT", "8000"))
-    uvicorn.run(app, host=host, port=port)
+    uvicorn.run(app, host=os.getenv("HOST", "127.0.0.1"), port=int(os.getenv("PORT", "8000")))

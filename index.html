@@ -1198,7 +1198,7 @@
         // ---------- Documents ----------
         async function loadDocuments() {
             try {
-                const res = await fetch(`/documents?session_id=${encodeURIComponent(state.sessionId)}`);
+                const res = await fetch(`documents?session_id=${encodeURIComponent(state.sessionId)}`);
                 const data = await readJson(res);
                 if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
                 state.docs = data.documents || [];
@@ -1316,7 +1316,7 @@
             let ok = false;
             let failure = null;
             try {
-                const res = await fetch("/ingest_stream", { method: "POST", body: form });
+                const res = await fetch("ingest_stream",{ method: "POST", body: form });
                 if (!res.ok) {
                     const data = await readJson(res);
                     throw new Error(data.detail || `HTTP ${res.status}`);
@@ -1433,7 +1433,7 @@
             setLaneStatus("query-status", "Working…", "running");
 
             try {
-                const res = await fetch("/query", {
+                const res = await fetch("query", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
@@ -1464,7 +1464,7 @@
 
         async function loadHistory() {
             try {
-                const res = await fetch(`/history?session_id=${encodeURIComponent(state.sessionId)}`);
+                const res = await fetch(`history?session_id=${encodeURIComponent(state.sessionId)}`);
                 if (!res.ok) return;
                 const data = await res.json();
                 (data.history || []).forEach(turn => {
@@ -1491,7 +1491,7 @@
         async function clearAll() {
             if (!confirm("Delete the PDFs you uploaded in this session and your chat history? Shared documents are not affected. This cannot be undone.")) return;
             try {
-                const res = await fetch("/clear_data", {
+                const res = await fetch("clear_data", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ session_id: state.sessionId })
@@ -1573,7 +1573,7 @@
         async function init() {
             $("session-id").textContent = state.sessionId;
             try {
-                const res = await fetch("/pipeline_info");
+                const res = await fetch("pipeline_info");
                 if (res.ok) state.info = { ...DEFAULT_INFO, ...(await res.json()) };
             } catch (_) { /* fall back to defaults */ }
             const lim = limits();

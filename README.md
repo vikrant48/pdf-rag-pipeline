@@ -5,7 +5,7 @@ colorTo: gray
 sdk: gradio
 sdk_version: 6.32.0
 python_version: "3.12"
-app_file: app.py
+app_file: space_app.py
 pinned: false
 license: mit
 short_description: Ask questions about your PDFs and watch the RAG pipeline run
@@ -91,11 +91,11 @@ Without a `SUPABASE_*` configuration, everything is stored locally: SQLite in `d
 
 ## Deploy for free on Hugging Face Spaces
 
-The app peaks at about 900 MB of RAM (models plus indexing a 40-page PDF), more than the 512 MB of most free hosts. Hugging Face's free **CPU basic** Space has 16 GB.
+The app peaks at about 900 MB of RAM (models plus indexing a 40-page PDF), more than the 512 MB of most free hosts.
 
-The block at the top of this README configures the Space. It uses the free **Gradio** SDK only as a Python runtime: the Space installs `pre-requirements.txt` (CPU-only PyTorch) and `requirements.txt`, then runs `python app.py`, which serves this app on port 7860.
+On a free Hugging Face account, Gradio Spaces run on **ZeroGPU** hardware, which only starts apps launched through Gradio that declare a `@spaces.GPU` function. `space_app.py` (set as `app_file` in the block at the top of this README) handles this: it declares one empty `@spaces.GPU` function, which is never called (everything runs on CPU), launches a minimal Gradio app, serves this app at `/rag/`, and redirects the Space's front page there. Run `python space_app.py` to try the same setup locally at http://127.0.0.1:7860 (needs `pip install gradio`).
 
-1. On huggingface.co, create a Space with **SDK: Gradio**, the **Blank** template and **CPU basic (free)** hardware.
+1. On huggingface.co, create a Space with **SDK: Gradio** and the **Blank** template. **ZeroGPU** is the free hardware option.
 2. In the Space's **Settings → Variables and secrets**, add `GROQ_API_KEY` as a secret.
 3. Create an access token with **Write** permission at huggingface.co/settings/tokens. Git asks for it as the password when you push.
 4. Push a snapshot of the current files. Hugging Face rejects binary files anywhere in git history, so this sends one commit without the history:

@@ -1,11 +1,12 @@
-version: '3.8'
-
 services:
   # RAG FastAPI application
   app:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # Set to true only behind a TLS-intercepting (corporate) proxy
+        ALLOW_INSECURE_DOWNLOADS: ${ALLOW_INSECURE_DOWNLOADS:-false}
     container_name: pdf-rag-service-app
     restart: unless-stopped
     ports:
@@ -23,12 +24,19 @@ services:
       - SUPABASE_S3_PUBLIC_URL_PREFIX=${SUPABASE_S3_PUBLIC_URL_PREFIX}
       - DISABLE_RERANKER=${DISABLE_RERANKER:-false}
       - DISABLE_STARTUP_INGESTION=${DISABLE_STARTUP_INGESTION:-false}
+      # Public-use limits (see README)
+      - MAX_UPLOAD_MB=${MAX_UPLOAD_MB:-25}
+      - MAX_PDF_PAGES=${MAX_PDF_PAGES:-300}
+      - MAX_DOCS_PER_SESSION=${MAX_DOCS_PER_SESSION:-20}
+      - QUERY_RATE_LIMIT=${QUERY_RATE_LIMIT:-20}
+      - UPLOAD_RATE_LIMIT=${UPLOAD_RATE_LIMIT:-10}
+      - ALLOW_GLOBAL_CLEAR=${ALLOW_GLOBAL_CLEAR:-false}
     volumes:
       - rag_data:/app/data
     networks:
       - pdf-rag-network
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/documents"]
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
       timeout: 10s
       retries: 3

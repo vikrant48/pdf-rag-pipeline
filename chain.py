@@ -1,7 +1,6 @@
 import os
 import time
 import logging
-import json
 from typing import List, Tuple
 from dotenv import load_dotenv
 
@@ -15,47 +14,13 @@ from langchain_core.language_models.fake import FakeListLLM
 from index import IndexBundle
 from retrieve import hybrid_search
 from rerank import rerank_results
-from context import build_context
+from context import build_context, count_tokens
 
 # Load environment variables
 load_dotenv()
 
 # Configure logging
 logger = logging.getLogger(__name__)
-
-def retry_on_rate_limit(max_attempts=5, initial_wait=2.0, backoff_factor=2.0):
-    """Exponential backoff decorator to retry on Groq rate limits (HTTP 429)."""
-    def decorator(func):
-        def wrapper(*args, **kwargs):
-            wait_time = initial_wait
-            for attempt in range(1, max_attempts + 1):
-                try:
-                    return func(*args, **kwargs)
-                except Exception as e:
-                    err_msg = str(e).lower()
-                    is_rate_limit = "rate limit" in err_msg or "429" in err_msg or "too many requests" in err_msg
-                    if is_rate_limit and attempt < max_attempts:
-                        logger.warning(
-                            f"Groq API rate limit hit (attempt {attempt}/{max_attempts}). "
-                            f"Retrying in {wait_time:.1f}s... Error: {e}"
-                        )
-                        time.sleep(wait_time)
-                        wait_time *= backoff_factor
-                    else:
-                        raise e
-        return wrapper
-    return decorator
-
-class RetryingChatGroq(ChatGroq):
-    """Subclass of ChatGroq that wraps invoke and stream calls with rate-limit retry protection."""
-    
-    def invoke(self, *args, **kwargs):
-        decorator = retry_on_rate_limit(max_attempts=5, initial_wait=2.0)
-        return decorator(super().invoke)(*args, **kwargs)
-
-    def stream(self, *args, **kwargs):
-        decorator = retry_on_rate_limit(max_attempts=5, initial_wait=2.0)
-        return decorator(super().stream)(*args, **kwargs)
 
 class RAGChain:
     """
@@ -80,13 +45,10 @@ class RAGChain:
         temp_env = os.getenv("LLM_TEMPERATURE", "0.2")
         self.temperature = temperature if temperature is not None else float(temp_env)
         
-        self.k = k if k is not None else int(os.getenv("RETRIEVAL_K", "5"))
+        self.k = k if k is not None else int(os.getenv("RETRIEVAL_K", "15"))
         self.rrf_k = rrf_k if rrf_k is not None else int(os.getenv("RRF_K", "60"))
         self.rerank_top_n = rerank_top_n if rerank_top_n is not None else int(os.getenv("RERANK_TOP_N", "5"))
         self.max_tokens = max_tokens if max_tokens is not None else int(os.getenv("MAX_TOKENS", "2000"))
-
-        # JSON file to load/save chat history registry
-        self.history_path = os.path.join("data", "chat_history.json")
 
         # Build the LLM instance
         groq_api_key = os.getenv("GROQ_API_KEY")
@@ -100,25 +62,30 @@ class RAGChain:
             fallback_models_env = os.getenv("FALLBACK_LLM_MODELS", "llama-3.1-8b-instant,groq/compound,openai/gpt-oss-20b")
             fallback_model_names = [m.strip() for m in fallback_models_env.split(",") if m.strip()]
             fallback_model_names = [m for m in fallback_model_names if m != self.model_name]
-            
-            logger.info(f"Initializing RetryingChatGroq: primary={self.model_name}, fallbacks={fallback_model_names} (temp={self.temperature})...")
-            primary_llm = RetryingChatGroq(
-                model=self.model_name, 
-                temperature=self.temperature,
-                groq_api_key=groq_api_key
+            model_names = [self.model_name] + fallback_model_names
+
+            # Every model except the last fails over immediately (max_retries=0) so a
+            # rate limit (429) switches to the next model instead of waiting. The last
+            # model has nowhere to fall back to, so it lets the Groq client retry
+            # (which honours the server's retry-after header).
+            last_model_retries = int(os.getenv("LLM_MAX_RETRIES", "2"))
+            # Per-call timeout so a stuck model fails over instead of hanging
+            request_timeout = float(os.getenv("LLM_REQUEST_TIMEOUT", "30"))
+            logger.info(
+                f"Initializing ChatGroq: primary={self.model_name}, fallbacks={fallback_model_names} "
+                f"(temp={self.temperature}, last-model retries={last_model_retries})..."
             )
-            if fallback_model_names:
-                fallbacks = [
-                    RetryingChatGroq(
-                        model=m,
-                        temperature=self.temperature,
-                        groq_api_key=groq_api_key
-                    )
-                    for m in fallback_model_names
-                ]
-                self.llm = primary_llm.with_fallbacks(fallbacks)
-            else:
-                self.llm = primary_llm
+            llms = [
+                ChatGroq(
+                    model=m,
+                    temperature=self.temperature,
+                    groq_api_key=groq_api_key,
+                    max_retries=last_model_retries if i == len(model_names) - 1 else 0,
+                    timeout=request_timeout
+                )
+                for i, m in enumerate(model_names)
+            ]
+            self.llm = llms[0].with_fallbacks(llms[1:]) if len(llms) > 1 else llms[0]
 
         # Build prompt template
         self.prompt = ChatPromptTemplate.from_template(
@@ -182,10 +149,38 @@ class RAGChain:
         
         return lcel_chain
 
-    def get_session_history(self, session_id: str) -> List[Tuple[str, str]]:
+    def get_session_history(self, session_id: str, limit: int = None) -> List[Tuple[str, str]]:
         """Returns the dialogue history list for a session_id from the database."""
         from db import db_get_chat_history
-        return db_get_chat_history(session_id)
+        return db_get_chat_history(session_id, limit=limit)
+
+    def _format_chat_history(self, session_id: str) -> str:
+        """
+        Builds the chat-history prompt section from the most recent turns that
+        fit within CHAT_HISTORY_MAX_TURNS and CHAT_HISTORY_MAX_TOKENS, so long
+        conversations cannot overflow the model's context window.
+        """
+        max_turns = int(os.getenv("CHAT_HISTORY_MAX_TURNS", "6"))
+        max_tokens = int(os.getenv("CHAT_HISTORY_MAX_TOKENS", "1000"))
+        if max_turns <= 0 or max_tokens <= 0:
+            return "No previous chat history."
+
+        recent = self.get_session_history(session_id, limit=max_turns)
+
+        # Walk newest -> oldest, keeping turns while they fit in the token budget
+        kept, used = [], 0
+        for q, a in reversed(recent):
+            turn = f"User: {q}\nAssistant: {a}"
+            turn_tokens = count_tokens(turn)
+            if used + turn_tokens > max_tokens:
+                break
+            kept.append(turn)
+            used += turn_tokens
+
+        if not kept:
+            return "No previous chat history."
+        kept.reverse()
+        return "\n".join(kept)
 
     def _append_session_dialogue(self, session_id: str, question: str, response: str):
         """Appends a new query-response dialogue pair to the database."""
@@ -223,13 +218,8 @@ class RAGChain:
         """
         logger.info(f"Received query: '{question}' for session: '{session_id}' with filter: {metadata_filter}")
         
-        # 1. Format chat history from memories list to string
-        session_history = self.get_session_history(session_id)
-        history_lines = []
-        for q, a in session_history:
-            history_lines.append(f"User: {q}")
-            history_lines.append(f"Assistant: {a}")
-        chat_history_str = "\n".join(history_lines) if history_lines else "No previous chat history."
+        # 1. Format recent chat history (bounded by turn and token limits)
+        chat_history_str = self._format_chat_history(session_id)
 
         # 2. Prepare inputs for LCEL chain
         inputs = {
@@ -246,6 +236,101 @@ class RAGChain:
 
         return response
 
+    def _run_query(self, question: str, metadata_filter: dict = None, session_id: str = "default"):
+        """
+        Runs each pipeline step explicitly so its output can be measured.
+        Returns (answer, [(score, doc) used in the prompt], trace dict).
+        """
+        def elapsed_ms(start):
+            return round((time.perf_counter() - start) * 1000)
+
+        started = time.perf_counter()
+        trace = {}
+
+        # Format recent chat history (bounded by turn and token limits)
+        chat_history_str = self._format_chat_history(session_id)
+
+        # 1. Hybrid retrieval (BM25 + dense, fused with RRF)
+        t = time.perf_counter()
+        search_stats = {}
+        docs_with_scores = hybrid_search(
+            query=question,
+            index_bundle=self.index_bundle,
+            k=self.k,
+            rrf_k=self.rrf_k,
+            metadata_filter=metadata_filter,
+            stats=search_stats
+        )
+        trace["retrieve"] = {**search_stats, "k": self.k, "rrf_k": self.rrf_k, "ms": elapsed_ms(t)}
+
+        # 2. Rerank with the cross-encoder
+        t = time.perf_counter()
+        rerank_stats = {}
+        reranked_docs_with_scores = rerank_results(
+            query=question,
+            docs=[doc for doc, _ in docs_with_scores],
+            top_n=self.rerank_top_n,
+            stats=rerank_stats
+        )
+        trace["rerank"] = {**rerank_stats, "ms": elapsed_ms(t)}
+
+        # 3. Compile pruned context string based on token budget
+        t = time.perf_counter()
+        context_str = build_context(
+            reranked_docs=reranked_docs_with_scores,
+            max_tokens=self.max_tokens
+        )
+        used = [(score, doc) for score, doc in reranked_docs_with_scores if doc.page_content in context_str]
+        trace["context"] = {
+            "included": len(used),
+            "tokens": count_tokens(context_str) if context_str else 0,
+            "max_tokens": self.max_tokens,
+            "ms": elapsed_ms(t)
+        }
+
+        # 4. Generate the answer
+        t = time.perf_counter()
+        prompt_val = self.prompt.format_prompt(
+            context=context_str,
+            chat_history_str=chat_history_str,
+            question=question
+        )
+        response_msg = self.llm.invoke(prompt_val.to_messages())
+        if hasattr(response_msg, "content"):
+            response = response_msg.content
+            model_used = (getattr(response_msg, "response_metadata", None) or {}).get("model_name") or self.model_name
+        else:
+            response = str(response_msg)
+            model_used = "fake-llm (GROQ_API_KEY not set)"
+        trace["llm"] = {"model": model_used, "ms": elapsed_ms(t)}
+        trace["total_ms"] = elapsed_ms(started)
+
+        # Update chat history
+        self._append_session_dialogue(session_id, question, response)
+        return response, used, trace
+
+    def query_with_trace(self, question: str, metadata_filter: dict = None, session_id: str = "default") -> dict:
+        """
+        Answers a question and returns the answer together with per-step pipeline
+        metrics (trace) and the source passages that were placed in the prompt.
+        """
+        logger.info(f"Received traced query: '{question}' for session: '{session_id}' with filter: {metadata_filter}")
+        answer, used, trace = self._run_query(question, metadata_filter, session_id)
+        sources = []
+        for score, doc in used:
+            try:
+                page = int(doc.metadata.get("page", 0)) + 1
+            except (TypeError, ValueError):
+                page = None
+            sources.append({
+                "source": doc.metadata.get("source", "unknown"),
+                "doc_id": doc.metadata.get("doc_id"),
+                "page": page,
+                "score": round(float(score), 4),
+                "snippet": doc.page_content[:400]
+            })
+        return {"answer": answer, "trace": trace, "sources": sources}
+
     def query_with_contexts(self, question: str, metadata_filter: dict = None, session_id: str = "default") -> Tuple[str, List[Document]]:
         """
         Runs the query through the retrieval pipeline, returning both the final answer
@@ -253,66 +338,8 @@ class RAGChain:
         the final prompt.
         """
         logger.info(f"Received query with contexts: '{question}' for session: '{session_id}' with filter: {metadata_filter}")
-        
-        # Format chat history from memories list to string
-        session_history = self.get_session_history(session_id)
-        history_lines = []
-        for q, a in session_history:
-            history_lines.append(f"User: {q}")
-            history_lines.append(f"Assistant: {a}")
-        chat_history_str = "\n".join(history_lines) if history_lines else "No previous chat history."
-
-        # Compute intermediate retrieval steps manually to extract contexts
-        docs_with_scores = hybrid_search(
-            query=question,
-            index_bundle=self.index_bundle,
-            k=self.k,
-            rrf_k=self.rrf_k,
-            metadata_filter=metadata_filter
-        )
-        
-        # Extract direct document elements from hybrid search tuples
-        doc_objects = [doc for doc, _ in docs_with_scores]
-        
-        # Rerank
-        reranked_docs_with_scores = rerank_results(
-            query=question,
-            docs=doc_objects,
-            top_n=self.rerank_top_n
-        )
-        
-        # Compile pruned context string based on token budget
-        context_str = build_context(
-            reranked_docs=reranked_docs_with_scores,
-            max_tokens=self.max_tokens
-        )
-        
-        # Invoke the prompt and model with compiled inputs
-        prompt_val = self.prompt.format_prompt(
-            context=context_str,
-            chat_history_str=chat_history_str,
-            question=question
-        )
-        
-        # Invoke response through LLM
-        response_msg = self.llm.invoke(prompt_val.to_messages())
-        
-        # Extract content
-        if hasattr(response_msg, "content"):
-            response = response_msg.content
-        else:
-            response = str(response_msg)
-
-        # Update chat history
-        self._append_session_dialogue(session_id, question, response)
-        
-        # Filter final set of documents to include only those that actually fit in context_str
-        final_docs = []
-        for _, doc in reranked_docs_with_scores:
-            if doc.page_content in context_str:
-                final_docs.append(doc)
-                
-        return response, final_docs
+        answer, used, _ = self._run_query(question, metadata_filter, session_id)
+        return answer, [doc for _, doc in used]
 
     def query_stream(self, question: str, metadata_filter: dict = None, session_id: str = "default"):
         """
@@ -321,13 +348,8 @@ class RAGChain:
         """
         logger.info(f"Received query stream: '{question}' for session: '{session_id}' with filter: {metadata_filter}")
         
-        # Format chat history from memories list to string
-        session_history = self.get_session_history(session_id)
-        history_lines = []
-        for q, a in session_history:
-            history_lines.append(f"User: {q}")
-            history_lines.append(f"Assistant: {a}")
-        chat_history_str = "\n".join(history_lines) if history_lines else "No previous chat history."
+        # Format recent chat history (bounded by turn and token limits)
+        chat_history_str = self._format_chat_history(session_id)
 
         inputs = {
             "question": question,

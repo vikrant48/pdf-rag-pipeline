@@ -45,13 +45,22 @@ def get_reranker_model(model_name: str) -> CrossEncoder:
 
 def rerank_results(
     query: str, 
-    docs: List[Document], 
-    top_n: int = None
+    docs: List[Document],
+    top_n: int = None,
+    stats: dict = None
 ) -> List[Tuple[float, Document]]:
     """
     Reranks retrieving candidate Document list using a cached CrossEncoder model.
     Returns the top_n results as a list of (score, doc) tuples sorted descending by score.
+
+    If a `stats` dict is passed, it is filled with: input, kept, mode
+    ("cross-encoder", "disabled" or "unavailable"), model and top_score.
     """
+    if stats is None:
+        stats = {}
+    stats.update({"input": len(docs), "kept": 0, "model": None, "top_score": None,
+                  "mode": "disabled" if DISABLE_RERANKER else "cross-encoder"})
+
     if not docs:
         logger.warning("Empty document list provided for reranking.")
         return []
@@ -62,13 +71,15 @@ def rerank_results(
     # Get reranker model from env, or default to ms-marco-MiniLM-L-6-v2
     model_name = os.getenv("RERANKER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2")
     logger.info(f"Reranking {len(docs)} documents using CrossEncoder '{model_name}'...")
-    
+
     try:
         model = get_reranker_model(model_name)
     except Exception as e:
         logger.warning(f"Could not load CrossEncoder model: {e}. Skipping rerank phase.")
         # Fallback gracefully by assigning 0.0 scores to all docs (keeping them in original retrieval order)
-        return [(0.0, doc) for doc in docs][:top_n]
+        fallback = [(0.0, doc) for doc in docs][:top_n]
+        stats.update({"kept": len(fallback), "mode": "disabled" if DISABLE_RERANKER else "unavailable"})
+        return fallback
     
     # Format input pairs
     pairs = [[query, doc.page_content] for doc in docs]
@@ -85,6 +96,9 @@ def rerank_results(
     # Sort by score in descending order
     scored_docs.sort(key=lambda x: x[0], reverse=True)
     
-    logger.info(f"Reranking complete. Returning top {min(top_n, len(scored_docs))} documents.")
-    return scored_docs[:top_n]
+    kept = scored_docs[:top_n]
+    stats.update({"kept": len(kept), "model": model_name,
+                  "top_score": round(kept[0][0], 4) if kept else None})
+    logger.info(f"Reranking complete. Returning top {len(kept)} documents.")
+    return kept
 

@@ -1,4 +1,5 @@
 import os
+from collections import OrderedDict
 import numpy as np
 import logging
 from typing import List, Tuple
@@ -20,8 +21,9 @@ def _get_chunk_key(doc: Document) -> Tuple[str, int, str]:
         doc.page_content
     )
 
-# Simple in-memory cache mapping (query, allowed_doc_ids_tuple) -> List[Tuple[Document, float]]
-_retrieval_cache = {}
+# Bounded LRU cache: (query, allowed_doc_ids_tuple) -> (results, stats)
+_retrieval_cache = OrderedDict()
+_CACHE_MAX_ENTRIES = int(os.getenv("RETRIEVAL_CACHE_SIZE", "256"))
 
 def clear_retrieval_cache():
     """Clears the global retrieval cache."""
@@ -33,19 +35,29 @@ def hybrid_search(
     index_bundle: IndexBundle, 
     k: int = None, 
     rrf_k: int = None,
-    metadata_filter: dict = None
+    metadata_filter: dict = None,
+    stats: dict = None
 ) -> List[Tuple[Document, float]]:
     """
     Performs hybrid search combining BM25 (sparse) and Chroma (dense) retrieval
     using Reciprocal Rank Fusion (RRF), supporting metadata pre-filtering on
     source/page/doc_id attributes.
+
+    If a `stats` dict is passed, it is filled with counts describing the search
+    (total_chunks, scope_chunks, bm25_ranked, dense_ranked, fused, cache_hit).
     """
+    if stats is None:
+        stats = {}
+    empty_stats = {"total_chunks": len(index_bundle.chunks), "scope_chunks": 0,
+                   "bm25_ranked": 0, "dense_ranked": 0, "fused": 0, "cache_hit": False}
+
     if not index_bundle.chunks:
         logger.warning("Empty chunk list in IndexBundle, returning empty results.")
+        stats.update(empty_stats)
         return []
 
     if k is None:
-        k = int(os.getenv("RETRIEVAL_K", "5"))
+        k = int(os.getenv("RETRIEVAL_K", "15"))
     if rrf_k is None:
         rrf_k = int(os.getenv("RRF_K", "60"))
 
@@ -61,7 +73,11 @@ def hybrid_search(
     cache_key = (query.strip().lower(), allowed_doc_ids)
     if cache_key in _retrieval_cache:
         logger.info(f"Retrieval cache hit for query: '{query}' with doc scope: {allowed_doc_ids}")
-        return _retrieval_cache[cache_key]
+        _retrieval_cache.move_to_end(cache_key)
+        cached_results, cached_stats = _retrieval_cache[cache_key]
+        stats.update(cached_stats)
+        stats["cache_hit"] = True
+        return cached_results
 
     # Resolve all matching chunk indices for BM25 metadata filtering
     matching_indices = set()
@@ -83,6 +99,7 @@ def hybrid_search(
 
         if not matching_indices:
             logger.info("Metadata filter active but no document chunks match criteria. Returning empty.")
+            stats.update(empty_stats)
             return []
 
     # Map metadata filter directly onto Chroma client where query syntax format
@@ -162,5 +179,15 @@ def hybrid_search(
         fused_results.append((original_doc, rrf_scores[key]))
 
     logger.info(f"RRF retrieval completed. Returned {len(fused_results)} documents.")
-    _retrieval_cache[cache_key] = fused_results
+    stats.update({
+        "total_chunks": len(index_bundle.chunks),
+        "scope_chunks": len(matching_indices) if metadata_filter else len(index_bundle.chunks),
+        "bm25_ranked": len(bm25_ranks),
+        "dense_ranked": len(vector_ranks),
+        "fused": len(fused_results),
+        "cache_hit": False
+    })
+    _retrieval_cache[cache_key] = (fused_results, dict(stats))
+    while len(_retrieval_cache) > _CACHE_MAX_ENTRIES:
+        _retrieval_cache.popitem(last=False)
     return fused_results

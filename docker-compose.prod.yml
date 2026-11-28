@@ -1,0 +1,47 @@
+# Production deployment: the app behind Caddy, which gets HTTPS certificates automatically.
+#
+# On the server, next to this file:
+#   1. cp .env.example .env    then set GROQ_API_KEY and DOMAIN (see README "Deploy to a server")
+#   2. docker compose -f docker-compose.prod.yml up -d --build
+#
+# Needs a Linux host with at least 2 GB RAM and ports 80 and 443 open.
+services:
+  app:
+    build:
+      context: .
+      args:
+        ALLOW_INSECURE_DOWNLOADS: ${ALLOW_INSECURE_DOWNLOADS:-false}
+    # Used as the tag for the image built above, or pulled if you pre-built it (deploy.sh)
+    image: ${APP_IMAGE:-pdf-rag-service:latest}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - PORT=8000
+      # Caddy appends the real client IP to X-Forwarded-For (used for rate limits)
+      - TRUST_PROXY_HEADERS=true
+      - CHROMA_PERSIST_DIR=/app/data/chroma_db
+    volumes:
+      - rag_data:/app/data
+    expose:
+      - "8000"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      # Your domain (e.g. rag.example.com) for automatic HTTPS, or ":80" for plain HTTP by IP
+      - DOMAIN=${DOMAIN:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  rag_data:
+  caddy_data:
+  caddy_config:

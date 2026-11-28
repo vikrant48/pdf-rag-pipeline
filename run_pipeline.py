@@ -53,8 +53,9 @@ def main():
                 print(f"  [{idx + 1}] {doc['filename']} ({doc['page_count']} pages, indexed ✓)")
             initial_sel = input("\nSelect target PDFs to query (e.g. 'all', '1,3', or '2'): ").strip()
             pipeline.select_documents(initial_sel)
-            if pipeline.selected_doc_ids:
-                selected_names = [d['filename'] for d in docs if d['doc_id'] in pipeline.selected_doc_ids]
+            selected_ids = pipeline.selected_doc_ids.get("default") or []
+            if selected_ids:
+                selected_names = [d['filename'] for d in docs if d['doc_id'] in selected_ids]
                 print(f"Scoping query selection to: {', '.join(selected_names)}")
             else:
                 print("Scoping query selection to ALL document units.")
@@ -78,8 +79,9 @@ def main():
                         print(f"  [{idx + 1}] {doc['filename']} ({doc['page_count']} pages, indexed ✓)")
                     new_sel = input("\nSelect target PDFs to query (e.g. 'all', '1,3', or '2'): ").strip()
                     pipeline.select_documents(new_sel)
-                    if pipeline.selected_doc_ids:
-                        selected_names = [d['filename'] for d in docs if d['doc_id'] in pipeline.selected_doc_ids]
+                    selected_ids = pipeline.selected_doc_ids.get("default") or []
+                    if selected_ids:
+                        selected_names = [d['filename'] for d in docs if d['doc_id'] in selected_ids]
                         print(f"Scoping query selection key changed to: {', '.join(selected_names)}")
                     else:
                         print("Scoping query selection key reset to ALL document units.")

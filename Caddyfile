@@ -1,0 +1,11 @@
+# Reverse proxy for docker-compose.prod.yml.
+# DOMAIN comes from .env: a domain name gets a free HTTPS certificate automatically;
+# ":80" serves plain HTTP on the server's IP address.
+{$DOMAIN} {
+	encode gzip
+
+	reverse_proxy app:8000 {
+		# Send streamed upload progress (NDJSON) and answers to the browser immediately
+		flush_interval -1
+	}
+}

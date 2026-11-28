@@ -51,10 +51,14 @@ def evaluate_rag(
     contexts_list = []
     ground_truths = []
 
-    # 1. Run each question through the RAGChain to collect model outputs and contexts
+    # 1. Run each question through the RAGChain to collect model outputs and contexts.
+    # Each question gets its own session so earlier answers never leak into later
+    # prompts as chat history (and no real user's history is touched).
+    import uuid
     for question, ground_truth in qa_pairs:
-        # Run query with contexts
-        answer, contexts = rag_chain.query_with_contexts(question)
+        answer, contexts = rag_chain.query_with_contexts(
+            question, session_id=f"eval_{uuid.uuid4().hex[:12]}"
+        )
         
         questions.append(question)
         answers.append(answer)
@@ -95,7 +99,7 @@ def evaluate_rag(
     logger.info("Initializing evaluation backend LLM and Embeddings...")
     # Instantiate Groq model and HFE Embedding for evaluation
     eval_llm = ChatGroq(
-        model=os.getenv("LLM_MODEL", "llama-3.1-8b-instant"),
+        model=os.getenv("EVAL_LLM_MODEL", "llama-3.1-8b-instant"),
         temperature=0.0,
         groq_api_key=groq_api_key
     )

@@ -4,6 +4,8 @@ venv/
 __pycache__/
 *.pyc
 data/
+chroma_db/
+.cache/
 .git/
 .gitignore
 test_*.py
@@ -11,6 +13,8 @@ test_*.py
 *.sqlite3
 Dockerfile
 docker-compose.yml
+docker-compose.prod.yml
+Caddyfile
 deployment_guide.md
 task.md
 walkthrough.md

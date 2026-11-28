@@ -11,19 +11,30 @@ load_dotenv()
 # Configure logging
 logger = logging.getLogger(__name__)
 
-def count_tokens(text: str) -> int:
-    """Safely estimates token count for text using tiktoken or character ratio fallback."""
-    try:
-        import ssl
-        ssl_ctx = ssl._create_default_https_context
-        ssl._create_default_https_context = ssl._create_unverified_context
+_encoder = None
+_encoder_unavailable = False
+
+def _get_encoder():
+    """
+    Loads the tiktoken encoding once. tiktoken downloads it on first use (the
+    Docker build pre-downloads it); if that fails, token counts fall back to an
+    estimate instead of retrying the download on every call.
+    """
+    global _encoder, _encoder_unavailable
+    if _encoder is None and not _encoder_unavailable:
         try:
-            enc = tiktoken.get_encoding("cl100k_base")
-            return len(enc.encode(text))
-        finally:
-            ssl._create_default_https_context = ssl_ctx
-    except Exception:
+            _encoder = tiktoken.get_encoding("cl100k_base")
+        except Exception as e:
+            _encoder_unavailable = True
+            logger.warning(f"tiktoken encoding unavailable ({e}); estimating tokens as characters / 4.")
+    return _encoder
+
+def count_tokens(text: str) -> int:
+    """Counts tokens with tiktoken, or estimates them (characters / 4) if unavailable."""
+    enc = _get_encoder()
+    if enc is None:
         return len(text) // 4
+    return len(enc.encode(text))
 
 def build_context(
     reranked_docs: List[Tuple[float, Document]], 
@@ -59,8 +70,12 @@ def build_context(
         blocks = []
         for i, (score, doc) in enumerate(current_docs):
             filename = doc.metadata.get("source", "unknown")
-            page = doc.metadata.get("page", 0)
-            
+            # Stored page metadata is 0-based; show 1-based numbers as printed in the PDF
+            try:
+                page = int(doc.metadata.get("page", 0)) + 1
+            except (TypeError, ValueError):
+                page = doc.metadata.get("page", "?")
+
             header = f"[Source {i+1}: {filename}, page {page}] (Relevance: {score:.4f})"
             block = f"{header}\n{doc.page_content}"
             blocks.append(block)

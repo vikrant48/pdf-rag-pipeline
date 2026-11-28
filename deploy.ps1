@@ -1,10 +1,11 @@
 # Docker deployment script for PDF RAG service (PowerShell)
 # Make sure you're logged in to Docker Hub: docker login
 
-# Set your Docker Hub username
-$DOCKER_USERNAME = "vikrant48"
-$IMAGE_NAME = "pdf-rag-service-backend"
-$TAG = "v1.0.0"
+# Override any value with environment variables, e.g.:
+#   $env:DOCKER_USERNAME = "me"; $env:TAG = "v1.1.0"; .\deploy.ps1
+$DOCKER_USERNAME = if ($env:DOCKER_USERNAME) { $env:DOCKER_USERNAME } else { "vikrant48" }
+$IMAGE_NAME = if ($env:IMAGE_NAME) { $env:IMAGE_NAME } else { "pdf-rag-service-backend" }
+$TAG = if ($env:TAG) { $env:TAG } else { "v1.0.0" }
 
 $FULL_IMAGE_NAME = "${DOCKER_USERNAME}/${IMAGE_NAME}:${TAG}"
 
